@@ -111,6 +111,9 @@ public class ECM {
 	private BitSetProvider bitsetProvider;
 
 	private static final int DEFAULT_TIMEOUT = 1000;
+	// Runtime-data polling: a full answer takes ~150-250 ms, so a lost answer is detected sooner
+	// (a failed poll then costs ~0.4 s instead of ~1.3 s). Only used by readRTData().
+	private static final int RT_TIMEOUT = 400;
 	private static final int TCP_CONNECT_TIMEOUT = 5000;
 	private static final String TAG = "ECM";
 	private static final UUID uuid = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
@@ -354,15 +357,30 @@ public class ECM {
 	 * Send a protocol data unit (PDU) to the ECM and return the ECMs response
 	 */
 	synchronized PDU sendPDU(PDU pdu) throws IOException {
+		// The protocol is strict request/response with no unsolicited messages, so
+		// anything already in the input buffer before sending is a stale leftover
+		// (e.g. a late answer to a timed-out request) and must not be read as the
+		// answer to this request.
+		return sendPDU(pdu, DEFAULT_TIMEOUT, true);
+	}
+
+	/**
+	 * @param timeout    read timeout (ms) for the header and for the body of the answer
+	 * @param drainFirst discard stale bytes (e.g. a late answer to a timed-out request) before sending
+	 */
+	synchronized PDU sendPDU(PDU pdu, int timeout, boolean drainFirst) throws IOException {
 		try {
 			if (D) Log.d(TAG, "Sending: " + pdu);
 			if (out == null) {
 				throw new IOException("OutputStream to RFCOMM not available.");
 			}
 			byte[] bytes = pdu.getBytes();
+			if (drainFirst) {
+				drainInput();
+			}
 			out.write(bytes);
 			// Wait for response
-			PDU ret = receivePDU();
+			PDU ret = receivePDU(timeout);
 			if (!ret.isResponse()) {
 				throw new IOException("No valid response from ECM (wrong Protocol?)");
 			}
@@ -380,15 +398,75 @@ public class ECM {
 	}
 
 	public PDU receivePDU() throws IOException {
-		try {
-			read(mReceiveBuffer, 0, 6, DEFAULT_TIMEOUT);
-			if (mReceiveBuffer[0] != PDU.SOH && mReceiveBuffer[4] != PDU.EOH && mReceiveBuffer[5] != PDU.SOT) {
+		return receivePDU(DEFAULT_TIMEOUT);
+	}
 
-				throw new IOException("Invalid Header received.");
+	private void drainInput() {
+		try {
+			while (in != null && in.available() > 0) {
+				in.read();
 			}
+		} catch (IOException e) {
+			// ignore, the next read will report real problems
+		}
+	}
+
+	/**
+	 * Reads a PDU header, resynchronising on the next valid one. Bytes left over
+	 * from a late answer to a timed-out request are skipped instead of being
+	 * mistaken for a header (which used to cost a whole extra timeout while the
+	 * bogus length byte was waited on). A valid header is SOH, sender = ECM,
+	 * recipient = us, length, EOH, SOT.
+	 */
+	private void readHeader(int timeout) throws IOException {
+		if (in == null) {
+			throw new IOException("InputStream to ECM not available.");
+		}
+		byte[] window = new byte[6];
+		int filled = 0;
+		long deadline = System.nanoTime() + timeout * 1000000L;
+		while (System.nanoTime() < deadline) {
+			if (in.available() > 0) {
+				int b = in.read();
+				if (b == -1) {
+					throw new IOException("EOF while reading PDU header.");
+				}
+				if (filled < window.length) {
+					window[filled++] = (byte) b;
+				} else {
+					System.arraycopy(window, 1, window, 0, window.length - 1);
+					window[window.length - 1] = (byte) b;
+				}
+				if (filled == window.length
+						&& window[0] == PDU.SOH
+						&& window[1] == PDU.getECMID()
+						&& window[2] == PDU.DROID_ID
+						&& window[4] == PDU.EOH
+						&& window[5] == PDU.SOT) {
+					System.arraycopy(window, 0, mReceiveBuffer, 0, window.length);
+					return;
+				}
+			} else {
+				try {
+					Thread.sleep(10);
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+					throw new IOException("Interrupted while reading PDU header.");
+				}
+			}
+		}
+		throw new IOException("Timeout reading PDU header.");
+	}
+
+	public PDU receivePDU(int timeout) throws IOException {
+		try {
+			readHeader(timeout);
 			int len = mReceiveBuffer[3] & 0xff;
+			if (len > mReceiveBuffer.length - 7) {
+				throw new IOException("Invalid PDU length received: " + len);
+			}
 			// Log.d(TAG, "Start of PDU: " + Utils.hexdump(mReceiveBuffer, 0, 6));
-			read(mReceiveBuffer, 6, len + 1, DEFAULT_TIMEOUT);
+			read(mReceiveBuffer, 6, len + 1, timeout);
 			PDU response;
 			try {
 				response = new PDU(mReceiveBuffer, len + 7);
@@ -549,7 +627,7 @@ public class ECM {
 	 * @throws IOException if an I/O error occurred.
 	 */
 	public byte[] readRTData() throws IOException {
-		PDU response = sendPDU(PDU.getRuntimeData());
+		PDU response = sendPDU(PDU.getRuntimeData(), RT_TIMEOUT, true);
 		rtData = response.getBytes();
 		return rtData;
 	}
