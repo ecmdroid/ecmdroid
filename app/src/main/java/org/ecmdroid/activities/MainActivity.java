@@ -69,6 +69,7 @@ import org.ecmdroid.EcmDroidService;
 import org.ecmdroid.R;
 import org.ecmdroid.Utils;
 import org.ecmdroid.fragments.ActiveTestsFragment;
+import org.ecmdroid.fragments.DashboardFragment;
 import org.ecmdroid.fragments.DataChannelFragment;
 import org.ecmdroid.fragments.EEPROMFragment;
 import org.ecmdroid.fragments.LogFragment;
@@ -241,6 +242,8 @@ public class MainActivity extends AppCompatActivity
 				fragment = new TroubleCodeFragment();
 			} else if (id == R.id.nav_tests) {
 				fragment = new ActiveTestsFragment();
+			} else if (id == R.id.nav_dashboard) {
+				fragment = new DashboardFragment();
 			} else if (id == R.id.nav_datachannels) {
 				fragment = new DataChannelFragment();
 			} else if (id == R.id.nav_setup) {
