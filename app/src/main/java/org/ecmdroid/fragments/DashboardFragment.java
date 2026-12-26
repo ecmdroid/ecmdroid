@@ -20,8 +20,6 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.ServiceConnection;
 import android.content.SharedPreferences;
-import android.content.pm.ActivityInfo;
-import android.content.res.Configuration;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
@@ -65,7 +63,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Dashboard screen (landscape). Reuses the ECM connection and the runtime-data
+ * Dashboard screen. Reuses the ECM connection and the runtime-data
  * reader thread of {@link EcmDroidService}: it never talks to the adapter itself.
  *
  * Alert limits (RPM redline, engine temperature) are read from the ECM's own
@@ -129,7 +127,7 @@ public class DashboardFragment extends Fragment {
 
 	// The dashboard instance that is on screen. When the activity is recreated (rotation) the old and the new
 	// instance can overlap, and the old one's onPause may run AFTER the new one's onResume; only the active
-	// instance is allowed to undo the full-screen styling, the orientation lock and the reading.
+	// instance is allowed to undo the full-screen styling and the reading.
 	private static DashboardFragment active;
 
 	// Full-bleed look: the app's content frame has a 16 dp padding and a white background
@@ -275,9 +273,7 @@ public class DashboardFragment extends Fragment {
 		MainActivity activity = (MainActivity) getActivity();
 		activity.setTitle("Dashboard");
 		activity.updateConnectButton();
-		// Landscape only while the dashboard is on screen
 		active = this;
-		activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
 		styleFrame(true);
 		if (!receiverRegistered) {
 			getActivity().registerReceiver(receiver,
@@ -309,11 +305,6 @@ public class DashboardFragment extends Fragment {
 				service.stopReading(); // keeps running if a log recording is active
 			}
 			styleFrame(false);
-			// Release the orientation lock, but not during the rotation itself
-			Activity activity = getActivity();
-			if (activity != null && !activity.isChangingConfigurations()) {
-				activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
-			}
 			active = null;
 		}
 		super.onPause();
@@ -331,8 +322,7 @@ public class DashboardFragment extends Fragment {
 	/**
 	 * Reads the whole EEPROM once per connection, as soon as the dashboard is open, so the
 	 * ECM limits are available without going to the EEPROM screen. Runs only when the
-	 * EEPROM has not been read yet, and only once the screen is already in landscape (so
-	 * the rotation can't restart the activity in the middle of the progress dialog).
+	 * EEPROM has not been read yet.
 	 */
 	private void maybeFetch() {
 		if (!ecm.isConnected()) {
@@ -351,9 +341,6 @@ public class DashboardFragment extends Fragment {
 			return;
 		}
 		if (SystemClock.elapsedRealtime() < fetchRetryAfterMs) {
-			return;
-		}
-		if (getResources().getConfiguration().orientation != Configuration.ORIENTATION_LANDSCAPE) {
 			return;
 		}
 		Activity activity = getActivity();
